@@ -1,0 +1,58 @@
+name: Render video (6 pezzi in parallelo)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { idx: 0, a: 0, b: 293 }
+          - { idx: 1, a: 294, b: 587 }
+          - { idx: 2, a: 588, b: 881 }
+          - { idx: 3, a: 882, b: 1175 }
+          - { idx: 4, a: 1176, b: 1469 }
+          - { idx: 5, a: 1470, b: 1760 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Estrai il progetto
+        run: unzip -q render-pack-lite.zip -d app
+      - name: Installa
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - name: Render del pezzo
+        working-directory: app
+        run: npx remotion render src/index.ts Final out/p${{ matrix.idx }}.mp4 --props=projects/wishes-tooth/final-lite.json --frames=${{ matrix.a }}-${{ matrix.b }} --muted --gl=swangle --crf=18 --concurrency=4 --timeout=240000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.idx }}
+          path: app/out/p${{ matrix.idx }}.mp4
+  merge:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Estrai l'audio
+        run: unzip -q render-pack-lite.zip 'public/audio/*' -d app
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          merge-multiple: true
+          path: parts
+      - name: Unisci e metti l'audio
+        run: |
+          cd parts
+          for i in 0 1 2 3 4 5; do echo "file 'p$i.mp4'" >> list.txt; done
+          ffmpeg -y -v error -f concat -safe 0 -i list.txt -c copy video.mp4
+          ffmpeg -y -v error -i video.mp4 -i ../app/public/audio/wishes-tooth.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -movflags +faststart wishes-tooth.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wishes-tooth-finale
+          path: parts/wishes-tooth.mp4
